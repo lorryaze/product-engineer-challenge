@@ -50,17 +50,19 @@ export class ProductsService {
   }
 
   async searchProducts(query: string): Promise<Product[]> {
-    const cacheKey = 'product-search';
+    const cacheKey = `product-search:${query.toLowerCase()}`;
     const cached = await this.cacheManager.get<Product[]>(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const products = await this.productsRepository.find();
-    const results = products.filter(p =>
-      p.name.toLowerCase().includes(query.toLowerCase()) ||
-      (p.description || '').toLowerCase().includes(query.toLowerCase())
-    );
+    const results = await this.productsRepository
+      .createQueryBuilder('product')
+      .leftJoinAndSelect('product.category', 'category')
+      .where('product.name ILIKE :q OR product.description ILIKE :q', {
+        q: `%${query.replace(/[%_]/g, '\\$&')}%`,
+      })
+      .getMany();
 
     await this.cacheManager.set(cacheKey, results, 60000);
     return results;
@@ -91,7 +93,12 @@ export class ProductsService {
     return this.buildCategoryTree(category);
   }
 
-  private buildCategoryTree(category: Category): any {
+  private async buildCategoryTree(category: Category, visited = new Set<number>()): Promise<any> {
+    if (visited.has(category.id)) {
+      return { id: category.id, name: category.name };
+    }
+    visited.add(category.id);
+
     const tree: any = {
       id: category.id,
       name: category.name,
@@ -99,34 +106,46 @@ export class ProductsService {
     };
 
     if (category.parentId) {
-      tree.parent = this.buildCategoryTree(category.parent);
+      const parent = await this.categoriesRepository.findOne({
+        where: { id: category.parentId },
+        relations: ['parent'],
+      });
+      if (parent) {
+        tree.parent = await this.buildCategoryTree(parent, visited);
+      }
     }
 
     if (category.children && category.children.length > 0) {
-      tree.children = category.children.map(child => this.buildCategoryTree(child));
+      for (const child of category.children) {
+        if (visited.has(child.id)) continue;
+        const fullChild = await this.categoriesRepository.findOne({
+          where: { id: child.id },
+          relations: ['children'],
+        });
+        if (fullChild) {
+          tree.children.push(await this.buildCategoryTree(fullChild, visited));
+        }
+      }
     }
 
     return tree;
   }
 
-  async processProductBatch(productIds: number[]): Promise<{ success: boolean; processed: number }> {
+  async processProductBatch(productIds: number[]): Promise<{ success: boolean; processed: number; failed: { id: number; error: string }[] }> {
     let processed = 0;
+    const failed: { id: number; error: string }[] = [];
 
-    try {
-      for (const id of productIds) {
-        try {
-          const product = await this.findOne(id);
-          product.updatedAt = new Date();
-          await this.productsRepository.save(product);
-          processed++;
-        } catch (error) {
-          console.log('Error processing product');
-        }
+    for (const id of productIds) {
+      try {
+        const product = await this.findOne(id);
+        product.updatedAt = new Date();
+        await this.productsRepository.save(product);
+        processed++;
+      } catch (error) {
+        failed.push({ id, error: error.message });
       }
-    } catch (error) {
-      throw new BadRequestException('Batch processing failed');
     }
 
-    return { success: true, processed };
+    return { success: failed.length === 0, processed, failed };
   }
 }

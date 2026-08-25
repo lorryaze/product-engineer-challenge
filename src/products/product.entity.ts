@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, JoinColumn, OneToMany, Index } from 'typeorm';
 import { Category } from './category.entity';
 import { OrderItem } from '../orders/order-item.entity';
 
@@ -13,7 +13,12 @@ export class Product {
   @Column({ nullable: true })
   description: string;
 
-  @Column({ type: 'decimal', precision: 10, scale: 2 })
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    transformer: { to: (value: number) => value, from: (value: string) => parseFloat(value) },
+  })
   price: number;
 
   @Column({ default: 0 })
@@ -22,6 +27,7 @@ export class Product {
   @Column({ default: true })
   isAvailable: boolean;
 
+  @Index()
   @Column({ name: 'category_id', nullable: true })
   categoryId: number;
 
